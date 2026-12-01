@@ -1034,7 +1034,12 @@ function garageRamp(){
     if(GARAGE.helixAngle<=0.01 && GARAGE.wasHigh){ GARAGE.helixPrev=null; GARAGE.onRamp=false; GARAGE.wasHigh=false; GARAGE.carY=0; }
     GARAGE.onRamp=true;
     GARAGE.carY=Math.max(0,Math.min(H.rise, GARAGE.helixAngle/totalTurn*H.rise));
-    if(GARAGE.helixAngle>=totalTurn-0.05){ GARAGE.onPlatform=true; GARAGE.carY=H.rise; }
+    if(d<0 && GARAGE.helixAngle>=totalTurn-0.05){
+      // reached the top while CLIMBING — hand over to the platform branch.
+      // (d<0 matters: when descending from the platform the car passes the
+      // top segment too, and must not be snapped straight back onto it.)
+      GARAGE.onPlatform=true; GARAGE.carY=H.rise;
+    }
     // guard rails: keep the car on the ramp
     var rr=Math.max(9.8,Math.min(16.7,r));
     if(rr!==r){ var s=rr/r; player.pos.x=GARAGE.cx+H.x+dx*s; player.pos.z=GARAGE.cz+H.z+dz*s; }
@@ -1043,7 +1048,7 @@ function garageRamp(){
       // drove off the ramp mid-climb — drop back to the deck
       GARAGE.helixAngle=0; GARAGE.wasHigh=false; GARAGE.carY=0; player.speed*=0.6;
     }
-    GARAGE.onRamp=false; GARAGE.helixPrev=null; GARAGE.carY=0;
+    GARAGE.onRamp=false; GARAGE.helixPrev=null; GARAGE.wasHigh=false; GARAGE.carY=0;
   }
   player.pos.y=GARAGE.carY;
 }
