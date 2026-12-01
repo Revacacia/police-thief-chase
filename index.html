@@ -90,6 +90,8 @@
   #grain{position:absolute;inset:-60px;pointer-events:none;z-index:30;opacity:0;background-repeat:repeat;animation:grainShift .45s steps(4) infinite;}
   @keyframes grainShift{0%{transform:translate(0,0)}25%{transform:translate(-18px,12px)}50%{transform:translate(14px,-16px)}75%{transform:translate(-10px,-8px)}100%{transform:translate(0,0)}}
   #speedVig{position:absolute;inset:0;pointer-events:none;z-index:29;opacity:0;box-shadow:inset 0 0 120px 40px rgba(0,0,0,.85), inset 0 0 40px 8px rgba(120,180,255,.25);transition:opacity .25s;}
+  #fpsMeter{position:fixed;left:8px;bottom:8px;z-index:70;font-size:11px;font-weight:700;color:#cfe0ff;background:rgba(0,0,0,.55);padding:4px 8px;border-radius:99px;pointer-events:none;letter-spacing:.03em;}
+  #fpsMeter.low{color:#ffb020;}
   .hint{position:absolute;bottom:102px;left:50%;transform:translateX(-50%);font-size:11px;color:rgba(255,255,255,.75);background:rgba(0,0,0,.45);padding:6px 10px;border-radius:99px;white-space:nowrap;pointer-events:none;}
   @media(max-width:640px){
     .leftHud{width:150px;top:78px;} #minimap{width:104px;height:104px;} .rightHud{top:158px;}
@@ -101,6 +103,7 @@
 </head>
 <body>
 <div id="app"></div>
+<div id="fpsMeter">— FPS • Smooth</div>
 
 <div class="hud" id="hud" style="display:none">
   <div class="sirenBar"><i class="r" id="sirenR"></i><i class="b" id="sirenB"></i></div>
@@ -176,6 +179,11 @@
       <option value="easy">ROOKIE — 3 police, slower pursuit</option>
       <option value="normal" selected>STREET — 4 police, real chase</option>
       <option value="hard">MOST WANTED — 6 police, aggressive pursuit</option>
+    </select>
+    <label style="font-size:11px;letter-spacing:.14em;font-weight:800;color:#9fb0c3">QUALITY — PHONES: SMOOTH IS FASTER</label>
+    <select class="diff" id="qualitySel">
+      <option value="high">HIGH — full shadows, sharper</option>
+      <option value="smooth">SMOOTH — no shadows, faster on phones</option>
     </select>
     <button class="btn btn-primary" id="startBtn">▶ &nbsp;START THE GETAWAY</button>
     <button class="btn btn-ghost" id="howBtn">Sound: ON — tap to toggle</button>
@@ -269,10 +277,43 @@ function sfx(name){
 
 /* ============ THREE SETUP ============ */
 var app=document.getElementById('app');
-var renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.15));
+/* ============ SMOOTH MODE (phone performance, 2026-12-01) ============
+   Shem plays on his phone and the live game "is not going". Phones get
+   Smooth by default: no shadows, antialias off, pixelRatio 1.0. Desktop
+   gets High. The choice is stored (localStorage ptc-quality) and can be
+   changed on the start screen. Antialias can only be set at renderer
+   creation, so an auto step-down that needs AA off sets ptc-aa-off and
+   applies on the next load; pixelRatio/shadows step down live. */
+function _ptcLS(k,v){ try{ if(v===undefined) return localStorage.getItem(k); if(v===null) localStorage.removeItem(k); else localStorage.setItem(k,v); }catch(e){ return null; } }
+var IS_TOUCH=(('ontouchstart' in window)||(navigator.maxTouchPoints||0)>0);
+var IS_SMALL=Math.min(window.innerWidth||9999,window.innerHeight||9999)<700||(window.innerWidth||9999)<820;
+var QUALITY=_ptcLS('ptc-quality')||((IS_TOUCH||IS_SMALL)?'smooth':'high');
+var AA_OFF_NEXT=_ptcLS('ptc-aa-off')==='1';
+var PERF_STEP=0; /* 0 high -> 1 pr 1.0 -> 2 pr 0.75 -> 3 shadows off + AA off next load */
+var FPS_NOW=0, FPS_AVG=0;
+function _ptcPR(){ return Math.min(window.devicePixelRatio||1,1.15); }
+function applyPerf(){
+  var pr, shadowsOn;
+  if(QUALITY==='smooth'){ pr=PERF_STEP>=1?0.75:1.0; shadowsOn=false; }
+  else { pr=[_ptcPR(),1.0,0.75,0.75][Math.min(PERF_STEP,3)]; shadowsOn=PERF_STEP<3; }
+  if(typeof softwareGL!=='undefined'&&softwareGL) pr=Math.min(pr,0.5); /* never raise the software-render tier */
+  try{ renderer.setPixelRatio(pr); renderer.setSize(window.innerWidth,window.innerHeight); }catch(e){}
+  if(!softwareGL){ renderer.shadowMap.enabled=shadowsOn; if(typeof moon!=='undefined'&&moon){ moon.castShadow=shadowsOn; if(!shadowsOn){ /* keep map small when re-enabled later */ } } }
+  else { renderer.shadowMap.enabled=false; }
+  if(renderer.shadowMap.enabled!==shadowsOn){ /* three.js needs material refresh when toggling shadows */ }
+  try{ scene.traverse(function(o){ if(o.material) o.material.needsUpdate=true; }); }catch(e){}
+  var fm=document.getElementById('fpsMeter'); if(fm) fm.textContent=Math.round(FPS_NOW)+' FPS • '+(QUALITY==='smooth'?'Smooth':'High')+(PERF_STEP?' • step '+PERF_STEP:'');
+}
+function setQuality(q,save){
+  QUALITY=q; PERF_STEP=0;
+  if(save!==false) _ptcLS('ptc-quality',q);
+  if(q==='high') _ptcLS('ptc-aa-off',null);
+  applyPerf();
+}
+var renderer=new THREE.WebGLRenderer({antialias:QUALITY!=='smooth'&&!AA_OFF_NEXT,powerPreference:'high-performance'});
+renderer.setPixelRatio(QUALITY==='smooth'?1.0:_ptcPR());
 renderer.setSize(window.innerWidth,window.innerHeight);
-renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFShadowMap;
+renderer.shadowMap.enabled=QUALITY!=='smooth'; renderer.shadowMap.type=THREE.PCFShadowMap;
 renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.08;
 renderer.domElement.className='webgl'; app.appendChild(renderer.domElement);
 // software renderers (VMs, capture rigs) get a lighter tier so frames stay fast;
@@ -309,8 +350,8 @@ camera.position.set(0,14,22);
 scene.add(camera); // speed-line streaks are parented to the camera
 
 var hemi=new THREE.HemisphereLight(0x8fb4ff,0x1a1410,0.55); scene.add(hemi);
-var moon=new THREE.DirectionalLight(0xcfe0ff,1.1); moon.position.set(60,90,30); moon.castShadow=!softwareGL;
-moon.shadow.mapSize.set(1024,1024); moon.shadow.camera.left=-110; moon.shadow.camera.right=110; moon.shadow.camera.top=110; moon.shadow.camera.bottom=-110; moon.shadow.camera.far=300;
+var moon=new THREE.DirectionalLight(0xcfe0ff,1.1); moon.position.set(60,90,30); moon.castShadow=!softwareGL&&QUALITY!=='smooth';
+moon.shadow.mapSize.set(QUALITY==='smooth'?512:1024,QUALITY==='smooth'?512:1024); moon.shadow.camera.left=-110; moon.shadow.camera.right=110; moon.shadow.camera.top=110; moon.shadow.camera.bottom=-110; moon.shadow.camera.far=300;
 scene.add(moon); scene.add(moon.target);
 var amb=new THREE.AmbientLight(0x334466,0.5); scene.add(amb);
 
@@ -1525,10 +1566,31 @@ function buildGLBCar(template, opts){
   g.userData.extras=extras;
   return g;
 }
+var glbLoading=false, glbLoaded=false;
+/* GLB fallback is DEFERRED (phone fix 2026-12-01): the ~2.5 MB GLBs are
+   only fetched if a procedural build actually throws. They are never
+   downloaded on load any more, so phones skip that whole download. */
+function ensureGLB(){
+  if(glbLoading||glbLoaded||!THREE.GLTFLoader) return;
+  /* Garage parked cars are built (buildGarage, called from __gameMain)
+     BEFORE PLAYER_GLB_URL / FLEET are assigned in source order, so the
+     first makeCar() calls always fall back to box cars. ensureGLB must
+     never throw there: if the URLs are not defined yet, just return and
+     let the box-car fallback stand. A GLB load failure must never kill
+     the game either, so the loads are wrapped in try/catch. */
+  if(typeof PLAYER_GLB_URL==='undefined'||!PLAYER_GLB_URL||typeof POLICE_GLB_URL==='undefined'||!POLICE_GLB_URL) return;
+  glbLoading=true;
+  try{
+    var loader=new THREE.GLTFLoader();
+    loader.load(PLAYER_GLB_URL, function(gltf){ glbPlayer=gltf.scene; prepGLBTemplate(glbPlayer,false); glbLoaded=true; }, undefined, function(){ glbLoading=false; });
+    loader.load(POLICE_GLB_URL, function(gltf){ glbPolice=gltf.scene; prepGLBTemplate(glbPolice,true); }, undefined, function(){});
+  }catch(e){ glbLoading=false; }
+}
 function makeCar(bodyColor, opts){
   opts=opts||{};
   try { return buildProceduralCar(opts.police?FLEET.police:FLEET.thief, opts); }
   catch(e){
+    ensureGLB(); /* fetch the fallback templates only now that we need them */
     if(opts.police&&glbPolice) return buildGLBCar(glbPolice, opts);
     if(opts.thief&&glbPlayer) return buildGLBCar(glbPlayer, opts);
     return makeBoxCar(bodyColor, opts);
@@ -1821,6 +1883,7 @@ function syncMuteBtn(){ $('howBtn').textContent= muted? 'Sound: OFF — tap to t
 
 $('howBtn').addEventListener('click',function(){ initAudio(); muted=!muted; syncMuteBtn(); });
 $('startBtn').addEventListener('click',function(){ initAudio(); startGame(); });
+(function(){ var q=$('qualitySel'); if(!q) return; q.value=QUALITY; q.addEventListener('change',function(){ setQuality(q.value,true); }); })();
 $('againBtn').addEventListener('click',function(){ initAudio(); startGame(); });
 $('menuBtn').addEventListener('click',function(){ state='menu'; introT=0; resetCharactersToMenu(); ENDLESS.group.visible=true; GARAGE.group.visible=false; player.pos.set(0,0,14); player.heading=Math.PI; player.speed=0; endScreen.classList.add('hidden'); startScreen.classList.remove('hidden'); hud.style.display='none'; });
 $('resumeBtn').addEventListener('click',togglePause);
@@ -2092,9 +2155,27 @@ function syncHUD(nearest){
 
 /* ============ MAIN LOOP ============ */
 var clock=new THREE.Clock(); var camTarget=new THREE.Vector3(); var lampTick=0;
+var _fpsFrames=0,_fpsTime=0,_fpsLowSecs=0,_fpsLastShown=0;
 function animate(){
   requestAnimationFrame(animate);
   var rawDt=clock.getDelta(); var dt=Math.min(0.05,rawDt); var t=clock.elapsedTime;
+  /* FPS meter + automatic step-down (Smooth mode): rolling 1s average.
+     Under 30 fps for ~3s -> step down once (pr 1.0, then 0.75, then
+     shadows off, then AA off on next load). Never steps back up on its
+     own — only the manual High/Smooth toggle restores quality. */
+  _fpsFrames++; _fpsTime+=rawDt;
+  if(_fpsTime>=1){
+    FPS_NOW=_fpsFrames/_fpsTime; FPS_AVG=FPS_AVG? (FPS_AVG*0.5+FPS_NOW*0.5) : FPS_NOW;
+    _fpsFrames=0; _fpsTime=0;
+    if(FPS_NOW<30){ _fpsLowSecs++; } else { _fpsLowSecs=0; }
+    if(_fpsLowSecs>=3&&PERF_STEP<3){
+      PERF_STEP++; _fpsLowSecs=0;
+      if(PERF_STEP>=3) _ptcLS('ptc-aa-off','1'); /* AA off on next load */
+      applyPerf();
+    }
+    var fm=document.getElementById('fpsMeter');
+    if(fm){ fm.textContent=Math.round(FPS_NOW)+' FPS • '+(QUALITY==='smooth'?'Smooth':'High')+(PERF_STEP?' • step '+PERF_STEP:'')+(PERF_STEP>=3?' • AA off next load':''); fm.className=FPS_NOW<30?'low':''; }
+  }
   try{
     updateTrafficLights(t);
     if(safeHouse.icon) safeHouse.icon.position.y=10+Math.sin(t*2)*0.4;
@@ -2169,9 +2250,10 @@ spawnCash();
 spawnEndlessCash();
 addParkedCars(); // procedural parked cars — no GLB needed
 // tiny debug handle for automated checks (read-only game state)
-window.__ptc={ get state(){return state;}, get mode(){return gameMode;}, get dist(){return ENDLESS.dist;}, get scroll(){return ENDLESS.scroll;}, get speed(){return player.speed;}, get fov(){return camera.fov;}, get grain(){return grainEl? grainEl.style.opacity : '';}, get bags(){return cashCollected;}, get health(){return player.health;}, get wanted(){return wanted;}, get thiefVisible(){return thiefChar? thiefChar.group.visible : false;}, get officerVisible(){return officerChar? officerChar.group.visible : false;}, get thiefMode(){return thiefChar? thiefChar.mode : '';}, get procedural(){return !!(player.mesh && player.mesh.userData.procedural);} };
-if(document.readyState==='complete') setTimeout(initGLB, 600);
-else window.addEventListener('load', function(){ setTimeout(initGLB, 600); });
+window.__ptc={ get state(){return state;}, get mode(){return gameMode;}, get dist(){return ENDLESS.dist;}, get scroll(){return ENDLESS.scroll;}, get speed(){return player.speed;}, get fov(){return camera.fov;}, get grain(){return grainEl? grainEl.style.opacity : '';}, get bags(){return cashCollected;}, get health(){return player.health;}, get wanted(){return wanted;}, get thiefVisible(){return thiefChar? thiefChar.group.visible : false;}, get officerVisible(){return officerChar? officerChar.group.visible : false;}, get thiefMode(){return thiefChar? thiefChar.mode : '';}, get procedural(){return !!(player.mesh && player.mesh.userData.procedural);}, get fps(){return Math.round(FPS_NOW);}, get fpsAvg(){return Math.round(FPS_AVG);}, get quality(){return QUALITY;}, get perfStep(){return PERF_STEP;}, get pixelRatio(){return renderer.getPixelRatio();}, get shadows(){return renderer.shadowMap.enabled;}, get antialias(){return QUALITY!=='smooth'&&!AA_OFF_NEXT;}, get glbDeferred(){return !glbLoading&&!glbLoaded;}, get glbLoaded(){return glbLoaded;} };
+/* No initGLB() call here any more: GLBs load only via ensureGLB(), i.e.
+   only if a procedural car build throws (see makeCar). Phones skip the
+   ~2.5 MB GLB download entirely. initGLB is kept for manual use only. */
 requestAnimationFrame(animate);
 
 window.addEventListener('resize',function(){
